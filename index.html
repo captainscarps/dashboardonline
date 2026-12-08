@@ -249,6 +249,16 @@
   .scene-switch button { height: 32px; padding: 0 14px; border-radius: 999px; font-size: 12px; font-weight: 600; color: var(--muted); transition: background .2s, color .2s; }
   .scene-switch button.on { background: var(--surface-2); color: var(--text); }
   .ambient-vol { flex: 1; min-width: 110px; max-width: 220px; accent-color: var(--gold); height: 4px; }
+  .map.zoomable { cursor: zoom-in; }
+  .map-open { position: absolute; right: 12px; bottom: 60px; z-index: 2; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 999px; background: rgba(13,14,16,.72); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); border: 1px solid var(--line-2); font-size: 12px; font-weight: 600; color: var(--text); pointer-events: none; }
+  .map-open svg { width: 13px; height: 13px; }
+  .mapview { position: fixed; inset: 0; z-index: 90; background: #060607; display: flex; flex-direction: column; opacity: 0; transition: opacity .2s; }
+  .mapview.open { opacity: 1; }
+  .mv-top { display: flex; align-items: center; gap: 12px; padding: calc(12px + env(safe-area-inset-top)) 14px 10px 18px; }
+  .mv-top span { flex: 1; font-family: var(--serif); font-size: 20px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mv-stage { flex: 1; min-height: 0; display: grid; place-items: center; overflow: hidden; touch-action: none; padding: 8px; }
+  .mv-stage img { max-width: 100%; max-height: 100%; object-fit: contain; transform-origin: center center; user-select: none; -webkit-user-select: none; border-radius: 6px; will-change: transform; }
+  .mv-hint { text-align: center; font-size: 11px; color: var(--muted); padding: 8px 16px calc(12px + env(safe-area-inset-bottom)); }
   .story { margin-top: 14px; }
   .story p { margin-top: 12px; font-family: var(--serif); font-size: 18px; line-height: 1.5; font-style: italic; color: #e3dccd; padding-left: 14px; border-left: 2px solid rgba(212,179,108,.45); }
   .story-sub { font-size: 10px; letter-spacing: 1.2px; text-transform: uppercase; color: var(--gold); font-weight: 600; margin: 14px 0 6px; }
@@ -568,6 +578,16 @@
 <input type="file" id="file-camera" accept="image/*" capture="environment" class="hidden">
 <input type="file" id="file-gallery" accept="image/*" class="hidden">
 
+<!-- Mapa em tela cheia: pinça para ampliar, arraste para mover, toque duplo para zoom -->
+<div id="mapview" class="mapview hidden" role="dialog" aria-modal="true" aria-label="Mapa da missão">
+  <div class="mv-top">
+    <span id="mv-title"></span>
+    <button class="sheet-x" data-act="close-map" aria-label="Fechar mapa" style="position:static;"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+  </div>
+  <div id="mv-stage" class="mv-stage"><img id="mv-img" alt="Mapa da missão" draggable="false"></div>
+  <div class="mv-hint">Pinça ou toque duplo para ampliar · arraste para mover</div>
+</div>
+
 <div id="toast" class="toast"></div>
 
 <script src="heroes.js"></script>
@@ -756,10 +776,13 @@ function setCurrentMission(c, code) {
   if (st.status !== 'completed') st.status = 'current';
 }
 
-function mapHtml(m) {
-  return `<div class="map">
+const EXPAND_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>`;
+function mapHtml(m, zoomable) {
+  const z = zoomable && m.mapImg;
+  return `<div class="map ${z ? 'zoomable' : ''}" ${z ? `data-act="open-map" data-src="${esc(m.mapImg)}" data-title="${esc(shortCode(m.code) + ' · ' + mTitle(m))}" role="button" aria-label="Abrir mapa em tela cheia"` : ''}>
     <div class="ph-code">${esc(shortCode(m.code))}</div>
-    ${m.mapImg ? `<img src="${esc(m.mapImg)}" alt="" loading="lazy" onerror="this.remove()">` : ''}
+    ${m.mapImg ? `<img src="${esc(m.mapImg)}" alt="" loading="lazy" onerror="this.closest('.map').classList.remove('zoomable');this.remove()">` : ''}
+    ${z ? `<span class="map-open">${EXPAND_ICON}Ver mapa</span>` : ''}
   </div>`;
 }
 
@@ -1122,7 +1145,7 @@ function missionSheet(code) {
   const isCur = code === c.currentMission, done = isDone(c, code);
   openSheet(`
     <div class="ws-scroll">
-    ${mapHtml(m)}
+    ${mapHtml(m, true)}
     <div class="md">
       <div class="k" style="font-size:10px;letter-spacing:1.3px;text-transform:uppercase;color:var(--gold);font-weight:600;">${esc(m.stageTitle || '')}</div>
       <h2>${esc(shortCode(m.code))} · ${esc(mTitle(m))}</h2>
@@ -1143,6 +1166,7 @@ function missionSheet(code) {
       ${m.nextRule ? `<div class="sec"><h3>Próximo passo</h3><div class="prose">${esc(m.nextRule)}</div></div>` : ''}
 
       <details class="fold"><summary>Montagem do mapa</summary>
+        ${m.mapImg ? `<button class="narrate-btn" data-act="open-map" data-src="${esc(m.mapImg)}" data-title="${esc(shortCode(m.code) + ' · ' + mTitle(m))}">${EXPAND_ICON}<span>Abrir mapa em tela cheia</span></button>` : ''}
         ${tiles.length ? `<div class="tiles-strip">${tiles.map(t => `<span>${esc(t)}</span>`).join('')}</div>` : ''}
         ${row('token_zona_inicial.png', 'Zona inicial', comp.startZone)}
         ${row('token_objetivo_colorido.png', 'Objetivos', comp.objectives)}
@@ -1686,6 +1710,8 @@ document.addEventListener('click', e => {
         <img class="zoom-img" src="${esc(pl.heroPhoto)}" alt="${esc(pl.heroName)}">`, 'zoom');
       break;
     }
+    case 'open-map': openMap(el.dataset.src, el.dataset.title); break;
+    case 'close-map': closeMap(); break;
     case 'close-sheet': if (flow) { flow = null; } closeSheet(); break;
 
     case 'tab': campTab = el.dataset.tab; renderCamp(); window.scrollTo(0, 0); ambSync(); break;
@@ -1771,14 +1797,98 @@ document.addEventListener('click', e => {
 
 $('hero-search').addEventListener('input', renderNew);
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') { flow = null; closeSheet(); }
+  if (e.key === 'Escape') { if (mv.open) { closeMap(); return; } flow = null; closeSheet(); }
   if (e.key === 'Enter' && $('sheet').classList.contains('open')) {
     if ($('n-val')) document.querySelector('[data-act="n-save"]').click();
     else if ($('d-name') && document.activeElement === $('d-name')) saveDraft();
   }
 });
 // Gesto/botão "voltar" do celular fecha a folha em vez de sair do app
-window.addEventListener('popstate', () => { if (sheetOpen) { flow = null; closeSheet(true); } });
+window.addEventListener('popstate', () => {
+  if (mv.open) { closeMap(true); return; }
+  if (sheetOpen) { flow = null; closeSheet(true); }
+});
+
+// =====================================================================
+// MAPA EM TELA CHEIA (zoom com pinça, arrastar, toque duplo, roda do mouse)
+// =====================================================================
+const mv = { open: false, s: 1, x: 0, y: 0, pts: new Map(), start: null, lastTap: 0 };
+function mvApply(anim) {
+  const img = $('mv-img');
+  img.style.transition = anim ? 'transform .25s ease' : 'none';
+  img.style.transform = `translate(${mv.x}px, ${mv.y}px) scale(${mv.s})`;
+}
+function mvClamp() {
+  mv.s = Math.min(6, Math.max(1, mv.s));
+  const st = $('mv-stage').getBoundingClientRect(), img = $('mv-img');
+  const w = img.offsetWidth * mv.s, h = img.offsetHeight * mv.s;
+  const mx = Math.max(0, (w - st.width) / 2), my = Math.max(0, (h - st.height) / 2);
+  mv.x = Math.min(mx, Math.max(-mx, mv.x)); mv.y = Math.min(my, Math.max(-my, mv.y));
+  if (mv.s === 1) { mv.x = 0; mv.y = 0; }
+}
+function mvZoomAt(cx, cy, ns) {
+  const st = $('mv-stage').getBoundingClientRect();
+  const px = cx - (st.left + st.width / 2), py = cy - (st.top + st.height / 2);
+  const k = ns / mv.s;
+  mv.x = px - (px - mv.x) * k; mv.y = py - (py - mv.y) * k; mv.s = ns;
+  mvClamp();
+}
+function openMap(src, title) {
+  mv.open = true; mv.s = 1; mv.x = 0; mv.y = 0; mv.pts.clear();
+  $('mv-img').src = src; $('mv-title').textContent = title || '';
+  $('mapview').classList.remove('hidden');
+  requestAnimationFrame(() => $('mapview').classList.add('open'));
+  mvApply(false);
+  try { history.pushState({ map: 1 }, ''); } catch (e) {}
+}
+function closeMap(fromHistory) {
+  if (!mv.open) return;
+  mv.open = false;
+  $('mapview').classList.remove('open');
+  setTimeout(() => { if (!mv.open) $('mapview').classList.add('hidden'); }, 200);
+  if (!fromHistory && history.state && history.state.map) { try { history.back(); } catch (e) {} }
+}
+(function () {
+  const stage = $('mv-stage');
+  stage.addEventListener('pointerdown', e => {
+    stage.setPointerCapture(e.pointerId);
+    mv.pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (mv.pts.size === 2) {
+      const [a, b] = [...mv.pts.values()];
+      mv.start = { d: Math.hypot(a.x - b.x, a.y - b.y), s: mv.s, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 };
+    } else if (mv.pts.size === 1) {
+      const now = Date.now();
+      if (now - mv.lastTap < 300) { mvZoomAt(e.clientX, e.clientY, mv.s > 1.2 ? 1 : 2.5); mvApply(true); mv.lastTap = 0; }
+      else mv.lastTap = now;
+      mv.start = { px: e.clientX, py: e.clientY, x: mv.x, y: mv.y };
+    }
+  });
+  stage.addEventListener('pointermove', e => {
+    if (!mv.pts.has(e.pointerId)) return;
+    mv.pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (mv.pts.size === 2 && mv.start && mv.start.d) {
+      const [a, b] = [...mv.pts.values()];
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      mvZoomAt((a.x + b.x) / 2, (a.y + b.y) / 2, Math.min(6, Math.max(1, mv.start.s * d / mv.start.d)));
+      mvApply(false);
+    } else if (mv.pts.size === 1 && mv.start && mv.start.px != null && mv.s > 1) {
+      mv.x = mv.start.x + (e.clientX - mv.start.px); mv.y = mv.start.y + (e.clientY - mv.start.py);
+      mvClamp(); mvApply(false);
+    }
+  });
+  const up = e => {
+    mv.pts.delete(e.pointerId);
+    if (mv.pts.size === 1) { const [p] = [...mv.pts.values()]; mv.start = { px: p.x, py: p.y, x: mv.x, y: mv.y }; }
+    else if (!mv.pts.size) mv.start = null;
+  };
+  stage.addEventListener('pointerup', up);
+  stage.addEventListener('pointercancel', up);
+  stage.addEventListener('wheel', e => {
+    e.preventDefault();
+    mvZoomAt(e.clientX, e.clientY, Math.min(6, Math.max(1, mv.s * (e.deltaY < 0 ? 1.15 : 1 / 1.15))));
+    mvApply(false);
+  }, { passive: false });
+})();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pullCloud(); });
 
 let toastTimer;
