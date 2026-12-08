@@ -245,6 +245,10 @@
   .eq b { width: 2px; background: var(--gold); border-radius: 1px; animation: eq 1.1s ease-in-out infinite; }
   .eq b:nth-child(2) { animation-delay: .25s; } .eq b:nth-child(3) { animation-delay: .5s; }
   @keyframes eq { 0%, 100% { height: 3px; } 50% { height: 12px; } }
+  .ambient-track { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); font-style: italic; font-family: var(--serif); font-size: 15px; }
+  .ambient-next { width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--line-2); display: grid; place-items: center; color: var(--text); }
+  .ambient-next svg { width: 12px; height: 12px; }
+  .ambient-next:hover { border-color: rgba(212,179,108,.5); color: var(--gold); }
   .ambient-vol { flex: 1; min-width: 110px; max-width: 220px; accent-color: var(--gold); height: 4px; }
   .story { margin-top: 14px; }
   .story p { margin-top: 12px; font-family: var(--serif); font-size: 18px; line-height: 1.5; font-style: italic; color: #e3dccd; padding-left: 14px; border-left: 2px solid rgba(212,179,108,.45); }
@@ -1294,14 +1298,24 @@ function stopNarration() {
 // MÚSICA AMBIENTE (aba Missões) — Web Audio para o volume funcionar no iPhone
 // =====================================================================
 const AMB_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>`;
-const amb = { el: null, ctx: null, gain: null, on: false, vol: 0.5, t: null };
-try { const v = parseFloat(localStorage.getItem('md2_amb_vol')); if (v >= 0 && v <= 1) amb.vol = v; } catch (e) {}
+const AMB_TRACKS = [
+  { src: 'audio/ambiente-masmorra.mp3', name: 'Masmorra Profunda' },
+  { src: 'audio/ambiente-cripta.mp3', name: 'Cripta Esquecida' },
+];
+const NEXT_ICON = `<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="5 4 15 12 5 20 5 4"/><rect x="16" y="4" width="3" height="16" rx="1"/></svg>`;
+const amb = { el: null, ctx: null, gain: null, on: false, vol: 0.5, idx: 0, t: null };
+try {
+  const v = parseFloat(localStorage.getItem('md2_amb_vol')); if (v >= 0 && v <= 1) amb.vol = v;
+  const i = parseInt(localStorage.getItem('md2_amb_idx')); if (i >= 0 && i < AMB_TRACKS.length) amb.idx = i;
+} catch (e) {}
 
 function ambEnsure() {
   if (amb.el) return;
-  amb.el = new Audio('audio/ambiente-masmorra.mp3');
-  amb.el.loop = true;
+  amb.el = new Audio(AMB_TRACKS[amb.idx].src);
+  amb.el.loop = false;
   amb.el.preload = 'auto';
+  // Ao terminar uma faixa, segue para a próxima (as duas se alternam)
+  amb.el.addEventListener('ended', () => ambSetTrack((amb.idx + 1) % AMB_TRACKS.length, true));
   try {
     amb.ctx = new (window.AudioContext || window.webkitAudioContext)();
     const src = amb.ctx.createMediaElementSource(amb.el);
@@ -1334,11 +1348,30 @@ async function ambSync() {
     amb.t = setTimeout(() => { if (!ambShouldPlay() && amb.el) amb.el.pause(); }, 1300);
   }
 }
+function ambSetTrack(i, autoplay) {
+  amb.idx = i;
+  try { localStorage.setItem('md2_amb_idx', String(i)); } catch (e) {}
+  if (amb.el) {
+    amb.el.src = AMB_TRACKS[i].src;
+    if (autoplay && ambShouldPlay()) amb.el.play().catch(() => {});
+  }
+  updateAmbientBar();
+}
+function ambNext() {
+  const next = (amb.idx + 1) % AMB_TRACKS.length;
+  if (!amb.el || amb.el.paused) { ambSetTrack(next, false); return; }
+  ambRamp(0, 0.6);
+  setTimeout(() => { ambSetTrack(next, true); ambRamp(ambTarget(), 2); }, 650);
+}
 function ambientBarHtml() {
   return `<div class="ambient-bar">
     <button class="ambient-btn ${amb.on ? 'on' : ''}" data-act="ambient" aria-pressed="${amb.on}">
       ${AMB_ICON}<span>${amb.on ? 'Música ambiente ligada' : 'Música ambiente'}</span>${amb.on ? '<i class="eq"><b></b><b></b><b></b></i>' : ''}
     </button>
+    ${amb.on ? `<div class="ambient-track">
+      <span>${esc(AMB_TRACKS[amb.idx].name)}</span>
+      <button class="ambient-next" data-act="ambient-next" aria-label="Próxima faixa" title="Próxima faixa">${NEXT_ICON}</button>
+    </div>` : ''}
     <input type="range" class="ambient-vol ${amb.on ? '' : 'hidden'}" min="0" max="100" value="${Math.round(amb.vol * 100)}" aria-label="Volume da música">
   </div>`;
 }
@@ -1659,6 +1692,7 @@ document.addEventListener('click', e => {
 
     case 'tab': campTab = el.dataset.tab; renderCamp(); window.scrollTo(0, 0); ambSync(); break;
     case 'ambient': amb.on = !amb.on; updateAmbientBar(); ambSync(); break;
+    case 'ambient-next': ambNext(); break;
     case 'mission': missionSheet(el.dataset.code); break;
     case 'set-mission':
       setCurrentMission(c, el.dataset.code); commit(); closeSheet(); renderCamp();
