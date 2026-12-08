@@ -236,6 +236,16 @@
   .narrate-btn.playing { background: var(--gold); color: #121315; border-color: var(--gold); }
   .narrate-btn:disabled { opacity: .7; }
   details.fold .narrate-btn { margin: 6px 0 4px; }
+  .ambient-bar { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; flex-wrap: wrap; }
+  .ambient-btn { display: inline-flex; align-items: center; gap: 9px; height: 40px; padding: 0 16px 0 14px; border-radius: 999px; border: 1px solid var(--line-2); color: var(--muted); font-size: 13px; font-weight: 600; transition: background .2s, color .2s, border-color .2s; }
+  .ambient-btn svg { width: 16px; height: 16px; }
+  .ambient-btn:hover { color: var(--text); border-color: rgba(212,179,108,.45); }
+  .ambient-btn.on { color: var(--gold); border-color: rgba(212,179,108,.5); background: var(--gold-soft); }
+  .eq { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; margin-left: 2px; }
+  .eq b { width: 2px; background: var(--gold); border-radius: 1px; animation: eq 1.1s ease-in-out infinite; }
+  .eq b:nth-child(2) { animation-delay: .25s; } .eq b:nth-child(3) { animation-delay: .5s; }
+  @keyframes eq { 0%, 100% { height: 3px; } 50% { height: 12px; } }
+  .ambient-vol { flex: 1; min-width: 110px; max-width: 220px; accent-color: var(--gold); height: 4px; }
   .story { margin-top: 14px; }
   .story p { margin-top: 12px; font-family: var(--serif); font-size: 18px; line-height: 1.5; font-style: italic; color: #e3dccd; padding-left: 14px; border-left: 2px solid rgba(212,179,108,.45); }
   .story-sub { font-size: 10px; letter-spacing: 1.2px; text-transform: uppercase; color: var(--gold); font-weight: 600; margin: 14px 0 6px; }
@@ -901,6 +911,7 @@ function go(view) {
   if (view === 'camp') kv.set('currentId', currentId).catch(() => {});
   rerender();
   show(view);
+  ambSync();
 }
 function rerender() {
   if (currentView === 'home') renderHome();
@@ -1053,6 +1064,7 @@ function renderMissions(c) {
   });
   const done = book(c).filter(x => isDone(c, x.code)).length;
   $('pane-missions').innerHTML = `
+    ${ambientBarHtml()}
     ${m ? `<button class="feature" data-act="mission" data-code="${esc(m.code)}">
       ${mapHtml(m)}
       <div class="body">
@@ -1275,7 +1287,71 @@ function stopNarration() {
   if (narr.audio) { narr.audio.pause(); narr.audio = null; }
   if (narr.btn) setNarrBtn(narr.btn, 'idle');
   narr.btn = null;
+  ambSync();
 }
+
+// =====================================================================
+// MÚSICA AMBIENTE (aba Missões) — Web Audio para o volume funcionar no iPhone
+// =====================================================================
+const AMB_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>`;
+const amb = { el: null, ctx: null, gain: null, on: false, vol: 0.5, t: null };
+try { const v = parseFloat(localStorage.getItem('md2_amb_vol')); if (v >= 0 && v <= 1) amb.vol = v; } catch (e) {}
+
+function ambEnsure() {
+  if (amb.el) return;
+  amb.el = new Audio('audio/ambiente-masmorra.mp3');
+  amb.el.loop = true;
+  amb.el.preload = 'auto';
+  try {
+    amb.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const src = amb.ctx.createMediaElementSource(amb.el);
+    amb.gain = amb.ctx.createGain();
+    amb.gain.gain.value = 0;
+    src.connect(amb.gain).connect(amb.ctx.destination);
+  } catch (e) { amb.ctx = null; amb.gain = null; amb.el.volume = 0; }
+}
+function ambRamp(target, secs) {
+  if (!amb.el) return;
+  if (amb.gain) {
+    const g = amb.gain.gain, t = amb.ctx.currentTime;
+    g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(target, t + secs);
+  } else { amb.el.volume = Math.max(0, Math.min(1, target)); }
+}
+const ambShouldPlay = () => amb.on && currentView === 'camp' && campTab === 'missions';
+const ambTarget = () => amb.vol * (narr.audio ? 0.25 : 1); // abaixa durante a narração
+async function ambSync() {
+  if (ambShouldPlay()) {
+    ambEnsure();
+    clearTimeout(amb.t);
+    try {
+      if (amb.ctx && amb.ctx.state === 'suspended') await amb.ctx.resume();
+      if (amb.el.paused) await amb.el.play();
+      ambRamp(ambTarget(), amb.el.currentTime < 0.5 ? 3 : 0.8);
+    } catch (e) { amb.on = false; updateAmbientBar(); toast('Toque de novo para tocar a música'); }
+  } else if (amb.el && !amb.el.paused) {
+    ambRamp(0, 1.2);
+    clearTimeout(amb.t);
+    amb.t = setTimeout(() => { if (!ambShouldPlay() && amb.el) amb.el.pause(); }, 1300);
+  }
+}
+function ambientBarHtml() {
+  return `<div class="ambient-bar">
+    <button class="ambient-btn ${amb.on ? 'on' : ''}" data-act="ambient" aria-pressed="${amb.on}">
+      ${AMB_ICON}<span>${amb.on ? 'Música ambiente ligada' : 'Música ambiente'}</span>${amb.on ? '<i class="eq"><b></b><b></b><b></b></i>' : ''}
+    </button>
+    <input type="range" class="ambient-vol ${amb.on ? '' : 'hidden'}" min="0" max="100" value="${Math.round(amb.vol * 100)}" aria-label="Volume da música">
+  </div>`;
+}
+function updateAmbientBar() {
+  const bar = document.querySelector('.ambient-bar');
+  if (bar) bar.outerHTML = ambientBarHtml();
+}
+document.addEventListener('input', e => {
+  if (!e.target.classList || !e.target.classList.contains('ambient-vol')) return;
+  amb.vol = Number(e.target.value) / 100;
+  try { localStorage.setItem('md2_amb_vol', String(amb.vol)); } catch (err) {}
+  ambRamp(ambTarget(), 0.15);
+});
 
 async function narrate(btn, text, staticUrl) {
   if (narr.btn === btn && narr.audio) { stopNarration(); return; }
@@ -1307,6 +1383,7 @@ async function narrate(btn, text, staticUrl) {
     audio.onended = () => { if (narr.audio === audio) stopNarration(); };
     await audio.play();
     setNarrBtn(btn, 'play');
+    ambSync();
   } catch (e) {
     console.warn('Narração:', e);
     setNarrBtn(btn, 'idle');
@@ -1580,7 +1657,8 @@ document.addEventListener('click', e => {
     }
     case 'close-sheet': if (flow) { flow = null; } closeSheet(); break;
 
-    case 'tab': campTab = el.dataset.tab; renderCamp(); window.scrollTo(0, 0); break;
+    case 'tab': campTab = el.dataset.tab; renderCamp(); window.scrollTo(0, 0); ambSync(); break;
+    case 'ambient': amb.on = !amb.on; updateAmbientBar(); ambSync(); break;
     case 'mission': missionSheet(el.dataset.code); break;
     case 'set-mission':
       setCurrentMission(c, el.dataset.code); commit(); closeSheet(); renderCamp();
