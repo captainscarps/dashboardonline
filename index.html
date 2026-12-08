@@ -245,10 +245,9 @@
   .eq b { width: 2px; background: var(--gold); border-radius: 1px; animation: eq 1.1s ease-in-out infinite; }
   .eq b:nth-child(2) { animation-delay: .25s; } .eq b:nth-child(3) { animation-delay: .5s; }
   @keyframes eq { 0%, 100% { height: 3px; } 50% { height: 12px; } }
-  .ambient-track { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); font-style: italic; font-family: var(--serif); font-size: 15px; }
-  .ambient-next { width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--line-2); display: grid; place-items: center; color: var(--text); }
-  .ambient-next svg { width: 12px; height: 12px; }
-  .ambient-next:hover { border-color: rgba(212,179,108,.5); color: var(--gold); }
+  .scene-switch { display: inline-flex; padding: 3px; gap: 2px; border-radius: 999px; border: 1px solid var(--line-2); }
+  .scene-switch button { height: 32px; padding: 0 14px; border-radius: 999px; font-size: 12px; font-weight: 600; color: var(--muted); transition: background .2s, color .2s; }
+  .scene-switch button.on { background: var(--surface-2); color: var(--text); }
   .ambient-vol { flex: 1; min-width: 110px; max-width: 220px; accent-color: var(--gold); height: 4px; }
   .story { margin-top: 14px; }
   .story p { margin-top: 12px; font-family: var(--serif); font-size: 18px; line-height: 1.5; font-style: italic; color: #e3dccd; padding-left: 14px; border-left: 2px solid rgba(212,179,108,.45); }
@@ -1179,6 +1178,7 @@ function startConcludeFlow(code) {
   const c = cur(), m = findMission(c, code);
   mState(c, code).status = 'completed';
   commit();
+  setScene('cidade'); // missão concluída: os heróis voltam para a cidade
   flow = { code, steps: [], idx: 0, conclude: true };
   if (m && m.hasSecondary && mState(c, code).secondaryDone == null) flow.steps.push({ type: 'secondary' });
   ((m && m.rewardCards) || []).forEach(num => flow.steps.push({ type: 'card', num }));
@@ -1298,24 +1298,21 @@ function stopNarration() {
 // MÚSICA AMBIENTE (aba Missões) — Web Audio para o volume funcionar no iPhone
 // =====================================================================
 const AMB_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>`;
-const AMB_TRACKS = [
-  { src: 'audio/ambiente-masmorra.mp3', name: 'Masmorra Profunda' },
-  { src: 'audio/ambiente-cripta.mp3', name: 'Cripta Esquecida' },
-];
-const NEXT_ICON = `<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="5 4 15 12 5 20 5 4"/><rect x="16" y="4" width="3" height="16" rx="1"/></svg>`;
-const amb = { el: null, ctx: null, gain: null, on: false, vol: 0.5, idx: 0, t: null };
-try {
-  const v = parseFloat(localStorage.getItem('md2_amb_vol')); if (v >= 0 && v <= 1) amb.vol = v;
-  const i = parseInt(localStorage.getItem('md2_amb_idx')); if (i >= 0 && i < AMB_TRACKS.length) amb.idx = i;
-} catch (e) {}
+// Cada momento da campanha tem sua trilha: na masmorra (missão) e na cidade (depois de concluir a missão)
+const AMB_SCENES = {
+  missao: { src: 'audio/ambiente-missao.mp3', label: 'Missão', name: 'Rumo à Masmorra' },
+  cidade: { src: 'audio/ambiente-cidade.mp3', label: 'Cidade', name: 'Cripta Esquecida' },
+};
+const amb = { el: null, ctx: null, gain: null, on: false, vol: 0.5, scene: null, t: null };
+try { const v = parseFloat(localStorage.getItem('md2_amb_vol')); if (v >= 0 && v <= 1) amb.vol = v; } catch (e) {}
+const ambScene = () => (cur() && AMB_SCENES[cur().scene]) ? cur().scene : 'missao';
 
 function ambEnsure() {
   if (amb.el) return;
-  amb.el = new Audio(AMB_TRACKS[amb.idx].src);
-  amb.el.loop = false;
+  amb.scene = ambScene();
+  amb.el = new Audio(AMB_SCENES[amb.scene].src);
+  amb.el.loop = true;
   amb.el.preload = 'auto';
-  // Ao terminar uma faixa, segue para a próxima (as duas se alternam)
-  amb.el.addEventListener('ended', () => ambSetTrack((amb.idx + 1) % AMB_TRACKS.length, true));
   try {
     amb.ctx = new (window.AudioContext || window.webkitAudioContext)();
     const src = amb.ctx.createMediaElementSource(amb.el);
@@ -1337,6 +1334,7 @@ async function ambSync() {
   if (ambShouldPlay()) {
     ambEnsure();
     clearTimeout(amb.t);
+    if (amb.scene !== ambScene()) { amb.scene = ambScene(); amb.el.src = AMB_SCENES[amb.scene].src; }
     try {
       if (amb.ctx && amb.ctx.state === 'suspended') await amb.ctx.resume();
       if (amb.el.paused) await amb.el.play();
@@ -1348,30 +1346,30 @@ async function ambSync() {
     amb.t = setTimeout(() => { if (!ambShouldPlay() && amb.el) amb.el.pause(); }, 1300);
   }
 }
-function ambSetTrack(i, autoplay) {
-  amb.idx = i;
-  try { localStorage.setItem('md2_amb_idx', String(i)); } catch (e) {}
-  if (amb.el) {
-    amb.el.src = AMB_TRACKS[i].src;
-    if (autoplay && ambShouldPlay()) amb.el.play().catch(() => {});
-  }
+// Troca a trilha de acordo com o momento (missão/cidade), com transição suave
+function setScene(scene) {
+  const c = cur();
+  if (!c || !AMB_SCENES[scene]) return;
+  if (c.scene !== scene) { c.scene = scene; commit(); }
   updateAmbientBar();
-}
-function ambNext() {
-  const next = (amb.idx + 1) % AMB_TRACKS.length;
-  if (!amb.el || amb.el.paused) { ambSetTrack(next, false); return; }
-  ambRamp(0, 0.6);
-  setTimeout(() => { ambSetTrack(next, true); ambRamp(ambTarget(), 2); }, 650);
+  if (!amb.el || amb.scene === scene) return;
+  const swap = () => {
+    amb.scene = scene;
+    amb.el.src = AMB_SCENES[scene].src;
+    if (ambShouldPlay()) { amb.el.play().catch(() => {}); ambRamp(ambTarget(), 2.5); }
+  };
+  if (amb.el.paused) { swap(); return; }
+  ambRamp(0, 0.9);
+  setTimeout(swap, 950);
 }
 function ambientBarHtml() {
   return `<div class="ambient-bar">
     <button class="ambient-btn ${amb.on ? 'on' : ''}" data-act="ambient" aria-pressed="${amb.on}">
       ${AMB_ICON}<span>${amb.on ? 'Música ambiente ligada' : 'Música ambiente'}</span>${amb.on ? '<i class="eq"><b></b><b></b><b></b></i>' : ''}
     </button>
-    ${amb.on ? `<div class="ambient-track">
-      <span>${esc(AMB_TRACKS[amb.idx].name)}</span>
-      <button class="ambient-next" data-act="ambient-next" aria-label="Próxima faixa" title="Próxima faixa">${NEXT_ICON}</button>
-    </div>` : ''}
+    <div class="scene-switch" role="group" aria-label="Momento da campanha">
+      ${Object.entries(AMB_SCENES).map(([k, v]) => `<button class="${ambScene() === k ? 'on' : ''}" data-act="scene" data-scene="${k}">${v.label}</button>`).join('')}
+    </div>
     <input type="range" class="ambient-vol ${amb.on ? '' : 'hidden'}" min="0" max="100" value="${Math.round(amb.vol * 100)}" aria-label="Volume da música">
   </div>`;
 }
@@ -1692,7 +1690,7 @@ document.addEventListener('click', e => {
 
     case 'tab': campTab = el.dataset.tab; renderCamp(); window.scrollTo(0, 0); ambSync(); break;
     case 'ambient': amb.on = !amb.on; updateAmbientBar(); ambSync(); break;
-    case 'ambient-next': ambNext(); break;
+    case 'scene': setScene(el.dataset.scene); break;
     case 'mission': missionSheet(el.dataset.code); break;
     case 'set-mission':
       setCurrentMission(c, el.dataset.code); commit(); closeSheet(); renderCamp();
