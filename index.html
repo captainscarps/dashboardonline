@@ -250,6 +250,9 @@
   .scene-switch button.on { background: var(--surface-2); color: var(--text); }
   .ambient-vol { flex: 1; min-width: 110px; max-width: 220px; accent-color: var(--gold); height: 4px; }
   .map.zoomable { cursor: zoom-in; }
+  /* No detalhe da missão o mapa aparece inteiro (sem cortar), também no celular */
+  .ws-scroll > .map { background: #0b0c0e; }
+  .ws-scroll > .map img { object-fit: contain; }
   .map-open { position: absolute; right: 12px; bottom: 60px; z-index: 2; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 999px; background: rgba(13,14,16,.72); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); border: 1px solid var(--line-2); font-size: 12px; font-weight: 600; color: var(--text); pointer-events: none; }
   .map-open svg { width: 13px; height: 13px; }
   .mapview { position: fixed; inset: 0; z-index: 90; background: #060607; display: flex; flex-direction: column; opacity: 0; transition: opacity .2s; }
